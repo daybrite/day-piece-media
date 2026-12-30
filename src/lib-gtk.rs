@@ -125,12 +125,18 @@ fn stream_of(h: &gtk4::Widget) -> Option<gtk4::MediaStream> {
     }
 }
 
+/// Give the leaf another stream, or none. The stream it had is released as it is and never
+/// paused first. Releasing the last reference stops it: GTK's GStreamer backend stops the player
+/// and ends its thread. A pause followed at once by the release crashes GStreamer 1.28, which
+/// runs the pause on the player's own thread, where a release that arrives meanwhile frees the
+/// player under the running call. `GtkVideo` pauses the stream it lets go of while its autoplay
+/// flag is on, so the flag is off for the exchange.
 fn set_stream(h: &gtk4::Widget, stream: Option<gtk4::MediaStream>) {
-    if let Some(old) = stream_of(h) {
-        old.pause();
-    }
     if let Some(video) = h.downcast_ref::<gtk4::Video>() {
+        let autoplay = video.is_autoplay();
+        video.set_autoplay(false);
         video.set_media_stream(stream.as_ref());
+        video.set_autoplay(autoplay);
         return;
     }
     // SAFETY: replaces (and drops) whatever `MediaStream` the key held; the key is private to
@@ -266,8 +272,7 @@ fn update(_backend: &mut Gtk, h: &gtk4::Widget, patch: &MediaPatch) {
             }
         }
         MediaPatch::Stop => {
-            if let Some(stream) = stream_of(h) {
-                stream.pause();
+            if stream_of(h).is_some() {
                 set_stream(h, None);
                 if let Some(id) = node_of(h) {
                     report(id, report::IDLE, String::new());
@@ -321,11 +326,8 @@ fn measure(backend: &mut Gtk, h: &gtk4::Widget, proposal: Proposal) -> Size {
     day_spec::fill_measure(backend, h, proposal)
 }
 
-/// Silence the stream when the widget goes: a detached `GtkMediaStream` keeps playing.
+/// Silence the stream when the widget goes, by releasing it (see [`set_stream`]).
 fn release(_backend: &mut Gtk, h: &gtk4::Widget) {
-    if let Some(stream) = stream_of(h) {
-        stream.pause();
-    }
     set_stream(h, None);
 }
 
